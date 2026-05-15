@@ -80,6 +80,107 @@ const extractExecutablePath = commandLine => {
 	return '';
 };
 
+const readProcessCommandLine = processId => {
+	try {
+		const commandLineBuffer = fs.readFileSync(`/proc/${processId}/cmdline`);
+		const commandLine = commandLineBuffer.toString('utf8');
+		return commandLine.split('\0').filter(Boolean);
+	} catch {
+		return [];
+	}
+};
+
+const parseArgumentsString = argumentsString => {
+	const arguments_ = [];
+	let currentArgument = '';
+	let quote = '';
+	let isEscaped = false;
+
+	for (const character of argumentsString.trim()) {
+		if (isEscaped) {
+			currentArgument += character;
+			isEscaped = false;
+			continue;
+		}
+
+		if (character === '\\' && quote !== '\'') {
+			isEscaped = true;
+			continue;
+		}
+
+		if ((character === '"' || character === '\'') && (!quote || quote === character)) {
+			quote = quote ? '' : character;
+			continue;
+		}
+
+		if (!quote && /\s/.test(character)) {
+			if (currentArgument) {
+				arguments_.push(currentArgument);
+				currentArgument = '';
+			}
+
+			continue;
+		}
+
+		currentArgument += character;
+	}
+
+	if (isEscaped) {
+		currentArgument += '\\';
+	}
+
+	if (currentArgument) {
+		arguments_.push(currentArgument);
+	}
+
+	return arguments_;
+};
+
+const removeExecutableFromCommandLine = (commandLine, executablePath, commandName) => {
+	if (!commandLine) {
+		return '';
+	}
+
+	if (executablePath) {
+		if (commandLine.startsWith(`"${executablePath}"`)) {
+			return commandLine.slice(executablePath.length + 2).trim();
+		}
+
+		if (commandLine.startsWith(executablePath)) {
+			return commandLine.slice(executablePath.length).trim();
+		}
+	}
+
+	if (commandName && commandLine === commandName) {
+		return '';
+	}
+
+	if (commandName && commandLine.startsWith(`${commandName} `)) {
+		return commandLine.slice(commandName.length).trim();
+	}
+
+	if (commandLine.startsWith('"')) {
+		const quotedPathMatch = commandLine.match(/^"[^"]*"\s*(.*)$/);
+		return quotedPathMatch ? quotedPathMatch[1].trim() : '';
+	}
+
+	const spaceIndex = commandLine.indexOf(' ');
+	return spaceIndex === -1 ? '' : commandLine.slice(spaceIndex + 1).trim();
+};
+
+const resolveArguments = ({operatingSystemPlatform, processId, commandLine, executablePath, commandName}) => {
+	if (operatingSystemPlatform === 'linux' && processId) {
+		const commandLineArguments = readProcessCommandLine(processId);
+		if (commandLineArguments.length > 0) {
+			return commandLineArguments.slice(1);
+		}
+	}
+
+	return parseArgumentsString(
+		removeExecutableFromCommandLine(commandLine, executablePath, commandName),
+	);
+};
+
 // Resolve executable path - simple approach
 const resolveExecutablePath = (operatingSystemPlatform, processId, commandLine) => {
 	// On Linux, try /proc/{pid}/exe first for accurate path
@@ -130,6 +231,13 @@ const parseProcessFields = ({processId, parentProcessId, userId, cpuUsage, memor
 
 	// Derive process name: prefer basename of path, fallback to command name
 	const derivedProcessName = resolvedExecutablePath ? path.basename(resolvedExecutablePath) : (commandName || '');
+	const arguments_ = resolveArguments({
+		operatingSystemPlatform: process.platform,
+		processId: parsedProcessId,
+		commandLine: command,
+		executablePath: resolvedExecutablePath,
+		commandName: derivedProcessName,
+	});
 
 	return {
 		pid: parsedProcessId,
@@ -139,6 +247,7 @@ const parseProcessFields = ({processId, parentProcessId, userId, cpuUsage, memor
 		memory: parsedMemoryUsagePercentage,
 		name: derivedProcessName,
 		path: resolvedExecutablePath,
+		arguments: arguments_,
 		startTime: makeStartTime(startTimeString),
 		cmd: command || '',
 	};

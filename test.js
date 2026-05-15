@@ -30,6 +30,7 @@ test('main', async t => {
 			&& typeof x.memory === 'number'
 			&& (typeof x.uid === 'number' || x.uid === undefined)
 			&& typeof x.path === 'string'
+			&& Array.isArray(x.arguments)
 			&& (x.startTime instanceof Date || x.startTime === undefined)));
 
 		// Verify Date objects are valid (not Invalid Date)
@@ -76,6 +77,7 @@ test('custom binary', async t => {
 			t.true(record.path.includes('node'), 'Resolved path should contain node');
 		}
 
+		t.deepEqual(record.arguments, arguments_);
 		t.true(record.startTime instanceof Date);
 		t.true(record.startTime <= new Date());
 
@@ -138,6 +140,7 @@ test('large command line', async t => {
 		t.truthy(record, 'Should find process with large command line');
 		if (record) {
 			t.true(record.cmd.length > 9000, 'Should capture long command line');
+			t.true(record.arguments.includes(longArgument), 'Should capture long command line arguments');
 		}
 	} finally {
 		sleepForever.kill(9);
